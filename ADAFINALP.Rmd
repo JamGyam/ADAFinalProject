@@ -1,0 +1,337 @@
+---
+title: "ADAFINALPROJECTCODE"
+author: "Emmanuella Agyeman Tuffour"
+date: "2026-12-11"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+pacman::p_load(tidyverse, dplyr, readxl, table1, rsvg, flextable, officer,DiagrammeR, DiagrammeRsvg, car, lmtest, multcomp, broom, MASS, brant, odds.n.ends)
+```
+
+Reading in data
+```{r}
+dataset <- 
+  read_excel('/Users/gyaama/Documents/Fall Semester/ADA/ADAFINALPROJECT/FullDataset_CleanedADA.xlsx',
+  na = c("", "Missing", "NA", "#N/A", "N/A", "99"))
+
+#visualize data in a tibble, see number of rows and columns
+head(dataset)
+dim(dataset)
+
+```
+
+Tidying Data further, for variables of interest for descriptives
+1-Selecting rows necessary for descriptives table
+
+```{r}
+
+dataset_tidy <- dataset |>
+  dplyr::select(c("record_id", "arm","Age", "Sex","mobility_status", "Race/Ethnicity", "selfreportedhealth_2cat", "loneliness_score", "socialisolation_score", "digitalconfidence", "q24c")) |>
+  rename("ID" = "record_id",
+         "Race_Ethnicity" = "Race/Ethnicity",
+         "SelfReportedHealth" = "selfreportedhealth_2cat",
+         "LonelinessScore" = "loneliness_score",
+         "SocialIsolationScore" = "socialisolation_score",
+         "DigitalConfidence" = "digitalconfidence",
+         "Zipcode" = "q24c")
+
+head(dataset_tidy)
+colnames(dataset_tidy)
+```
+
+2. Recoding variables, setting reference groups
+```{r}
+dataset_tidy <- dataset_tidy %>%
+  mutate(
+    DigitalConfidence_f = factor(DigitalConfidence, levels = c("Low", "High")),
+    Mobility_f = factor(mobility_status, levels = c("Mobile", "Homebound")),
+    Sex_f = factor(Sex, levels = c("Female", "Male")),
+    Race_f = case_when(Race_Ethnicity == "White" ~ 0,
+                       Race_Ethnicity == "Black" ~ 1,
+                       Race_Ethnicity %in% c("American Indian or Alaska Native", "Asian",
+                                             "Hispanic/Latino", "Middle Eastern/North African",
+                                             "Native Hawaiian/Pacific Islander", "Other") ~ 2),
+    Race_f = factor(Race_f, levels = c(0:2), labels = c("White", "Black", "Other")),
+    SelfReportedHealth_f = factor(SelfReportedHealth, levels = c("High", "Low")))
+#where f indicates that it is a factor variable
+
+# check that each recode worked (compare new and original variables), also gives summary statistics
+table(dataset_tidy$DigitalConfidence, dataset_tidy$DigitalConfidence_f, useNA = "always")
+table(dataset_tidy$mobility_status, dataset_tidy$Mobility_f, useNA = "always")
+table(dataset_tidy$Sex, dataset_tidy$Sex_f, useNA = "always")
+table(dataset_tidy$Race_Ethnicity, dataset_tidy$Race_f, useNA = "always")
+table(dataset_tidy$SelfReportedHealth, dataset_tidy$SelfReportedHealth_f, useNA = "always")
+
+
+# continuous variables
+summary(dataset_tidy$LonelinessScore)
+summary(dataset_tidy$SocialIsolationScore)
+summary(dataset_tidy$Age)
+```
+
+
+3-Transforming rural /urban, using RUCA classification, matched by zipcode
+```{r}
+#importing MO RUCA dataset
+ruca <- read_excel('/Users/gyaama/Documents/Fall Semester/ADA/ADAFINALPROJECT/RUCAIL_MOZipcodes.xlsx')
+
+ruca_clean <- ruca |>
+  dplyr::select(ZIPCode, PrimaryRUCA) |>
+  rename("Zipcode" = "ZIPCode")
+ 
+
+#left join 
+n_before <- nrow(dataset_tidy)
+
+dataset_tidy <- dataset_tidy |>
+  left_join(ruca_clean, by = "Zipcode")
+  
+n_before == nrow(dataset_tidy) 
+
+
+# Classify 
+dataset_tidy <- dataset_tidy |>
+  mutate(Rurality_f = case_when(PrimaryRUCA %in% c(1:3) ~ 0,
+                                PrimaryRUCA %in% c(4:10) ~ 1),   
+         Rurality_f = factor(Rurality_f, levels = c(0:1), labels = c("Urban", "Rural")))
+
+table(dataset_tidy$PrimaryRUCA, 
+      dataset_tidy$Rurality_f, useNA = "always")
+```
+
+4. Exclusions
+```{r}
+# missing loneliness score
+dataset1 <- dataset_tidy |> drop_na(LonelinessScore)
+ex1 <- nrow(dataset_tidy) - nrow(dataset1)
+
+#missing social isolation score
+dataset2 <- dataset1 |> drop_na(SocialIsolationScore)
+ex2 <- nrow(dataset1) - nrow(dataset2)
+
+# missing digital confidence
+dataset3 <- dataset2 |> drop_na(DigitalConfidence_f)
+ex3 <- nrow(dataset2) - nrow(dataset3)
+
+# missing any covariate (age, sex, race, self-rated health, homebound status, rurality)
+dataset_cc <- dataset3 |> drop_na(Age, Sex_f, Race_f, SelfReportedHealth_f, Mobility_f, Rurality_f)
+ex4 <- nrow(dataset3) - nrow(dataset_cc)
+
+# number excluded at each step
+c(ex1, ex2, ex3, ex4)
+
+# analytic sample size and percent of the starting data kept
+nrow(dataset_cc)
+nrow(dataset_cc) / nrow(dataset_tidy) * 100
+```
+
+5. Table 1
+```{r}
+#Table1
+# labels for the table
+label(dataset_cc$Age) <- "Age (years)"
+label(dataset_cc$Sex_f) <- "Sex"
+label(dataset_cc$Race_f) <- "Race"
+label(dataset_cc$SelfReportedHealth_f) <- "Self-rated health"
+label(dataset_cc$Mobility_f) <- "Homebound status"
+label(dataset_cc$Rurality_f) <- "Rurality"
+label(dataset_cc$LonelinessScore) <- "Loneliness score (3-9)"
+label(dataset_cc$SocialIsolationScore) <- "Social Isolation Scale score (6-30)"
+label(dataset_cc$DigitalConfidence_f) <- "Digital confidence"
+
+tab1 <- table1(~ Age + Sex_f + Race_f + SelfReportedHealth_f + Mobility_f + Rurality_f +
+                 LonelinessScore + SocialIsolationScore | DigitalConfidence_f,
+               overall = "Total", 
+               rowlabelhead = "Variable",
+               footnote = "SD = standard deviation. Higher Social Isolation Scale scores indicate less isolation.",
+               data = dataset_cc)
+tab1
+
+# export Table 1 to Word
+ft <- t1flex(tab1)
+doc <- read_docx() |>
+  body_add_flextable(ft)
+print(doc, target = "Table 1.docx")
+```
+
+6. STROBE Flow diagram
+
+```{r}
+figure1 <- grViz("digraph Flowchart {
+
+      node [fontname = Helvetica, shape = rectangle, fontsize = 15]
+
+      node1 [label = '@@1']
+      node2 [label = '@@2']
+      node3 [label = '@@3']
+      node4 [label = '@@4']
+      node5 [label = '@@5']
+
+      node1 -> node2 -> node3 -> node4 -> node5
+}
+      [1]: paste0('Participants in the baseline survey n = ', nrow(dataset_tidy))
+      [2]: paste0('Excluded ', ex1, ' with missing loneliness score n = ', nrow(dataset1))
+      [3]: paste0('Excluded ', ex2, ' with missing social isolation score n = ', nrow(dataset2))
+      [4]: paste0('Excluded ', ex3, ' with missing digital confidence n = ', nrow(dataset3))
+      [5]: paste0('Excluded ', ex4, ' with missing data on \\n race or self-rated health n = ', nrow(dataset_cc))
+      ")
+figure1
+
+# export Figure 1 as a PDF
+figure1 |>
+  DiagrammeRsvg::export_svg() |>
+  charToRaw() |>
+  rsvg::rsvg_pdf("Figure 1-STROBE Flow Chart.pdf")
+```
+
+
+
+##Analysis
+
+# Objective 1: digital confidence, loneliness and social isolation, linear regression
+
+## Loneliness
+
+```{r}
+# unadjusted
+lonely_1 <- lm(LonelinessScore ~ DigitalConfidence_f, data = dataset_cc)
+summary(lonely_1)
+tidy(lonely_1, conf.int = TRUE)
+
+# adjusted for age, sex, race, self-rated health, homebound status and rurality
+lonely_2 <- lm(LonelinessScore ~ DigitalConfidence_f + Age + Sex_f + Race_f + SelfReportedHealth_f +
+                    Mobility_f + Rurality_f, data = dataset_cc)
+summary(lonely_2)
+tidy(lonely_2, conf.int = TRUE)
+```
+#In model 1 (unadjusted), high digital confidence was significantly associated with lower loneliness scores (β = −0.45; 95% CI −0.80, −0.10). 
+#After adjustment for age, sex, race, self-rated health, homebound status and rurality, in model 2 the association was no longer statistically significant (β = −0.22; 95% CI −0.55, 0.12). Poor or fair self-rated health (β = 0.96) and homebound status (β = 0.69) were the strongest correlates of loneliness.
+
+
+## Social isolation
+
+```{r}
+# unadjusted
+sis_1 <- lm(SocialIsolationScore ~ DigitalConfidence_f, data = dataset_cc)
+summary(sis_1)
+tidy(sis_1, conf.int = TRUE)
+
+# adjusted
+sis_2 <- lm(SocialIsolationScore ~ DigitalConfidence_f + Age + Sex_f + Race_f + SelfReportedHealth_f +
+                 Mobility_f + Rurality_f, data = dataset_cc)
+summary(sis_2)
+tidy(sis_2, conf.int = TRUE)
+```
+#High digital confidence was associated with less social isolation in both model 1 (unadjusted) (β = 1.77; 95% CI 0.83, 2.72) and  model2 (adjusted) (β = 1.07; 95% CI 0.19, 1.95),  
+#Poor or fair self-rated health (β = −2.62) and homebound status (β = −2.22) were the strongest correlates of greater isolation.
+
+
+## Compare the digital confidence coefficients
+
+```{r}
+compareCoefs(lonely_1, lonely_2)
+compareCoefs(sis_1, sis_2)
+```
+
+# Checking Model assumptions
+
+## Linearity of age (Box-Tidwell )
+
+```{r}
+dataset_cc <- dataset_cc |>
+  mutate(Age.times.logAge = Age * log(Age))
+
+summary(lm(LonelinessScore ~ DigitalConfidence_f + Age + Age.times.logAge + Sex_f + Race_f +
+             SelfReportedHealth_f + Mobility_f + Rurality_f, data = dataset_cc))
+summary(lm(SocialIsolationScore ~ DigitalConfidence_f + Age + Age.times.logAge + Sex_f + Race_f +
+             SelfReportedHealth_f + Mobility_f + Rurality_f, data = dataset_cc))
+```
+# not statistically significant (p =(β = −0.08, p = 0.84); lonelinee (β = 0.09, p =0.544), meets assumptions
+
+## Multicollinearity (VIF)
+
+```{r}
+vif(lonely_2)
+vif(sis_2)
+```
+
+## Normality of residuals and equal variance
+
+```{r}
+par(mfrow = c(1, 2))
+plot(lonely_2, which = 1:2)
+plot(sis_2, which = 1:2)
+par(mfrow = c(1, 1))
+
+bptest(lonely_2)
+bptest(sis_2)
+```
+# Residuals vs. fitted plot: points spread evenly around 0.
+#Q-Q plot: points fall close to the line, minor spread at ends for both plots
+#Breusch-Pagan test: p < 0.05 suggests unequal variance, limitation.
+
+
+## Influential observations (Cook's distance)
+
+```{r}
+plot(lonely_2, which = 4, id.n = 3, col = "red")
+plot(sis_2, which = 4, id.n = 3, col = "red")
+
+cutoff <- 1
+```
+
+#using a cut off point of 1, no unduly influential cases
+
+
+# Objectives 2 and 3: effect modification
+
+## Self-rated health
+
+```{r}
+lonely_health_interaction <- lm(LonelinessScore ~ DigitalConfidence_f + Age + Sex_f + Race_f + SelfReportedHealth_f +
+                          Mobility_f + Rurality_f + DigitalConfidence_f*SelfReportedHealth_f, data = dataset_cc)
+lrtest(lonely_2, lonely_health_interaction)
+
+sis_health_interaction <- lm(SocialIsolationScore ~ DigitalConfidence_f + Age + Sex_f + Race_f + SelfReportedHealth_f +
+                       Mobility_f + Rurality_f + DigitalConfidence_f*SelfReportedHealth_f, data = dataset_cc)
+lrtest(sis_2, sis_health_interaction)
+```
+#Self-rated health did not modify the association between digital confidence and loneliness (LR test p = 0.96) or social isolation (p = 0.43).
+
+
+
+## Homebound status
+
+```{r}
+lonely_home_interaction <- lm(LonelinessScore ~ DigitalConfidence_f + Age + Sex_f + Race_f + SelfReportedHealth_f +
+                        Mobility_f + Rurality_f + DigitalConfidence_f*Mobility_f, data = dataset_cc)
+lrtest(lonely_2, lonely_home_interaction)
+
+sis_home_interaction <- lm(SocialIsolationScore ~ DigitalConfidence_f + Age + Sex_f + Race_f + SelfReportedHealth_f +
+                     Mobility_f + Rurality_f + DigitalConfidence_f*Mobility_f, data = dataset_cc)
+lrtest(sis_2, sis_home_interaction)
+
+summary(sis_home_interaction)
+```
+#Homebound status modified the association between digital confidence and social isolation (LR test p = 0.09) but not loneliness (p = 0.29). 
+#Among homebound participants, high digital confidence was associated with less social isolation (β = 1.63; 95% CI), whereas among mobile participants there was no association (β = 0.10; 95% CI).
+
+
+
+
+## Stratified models by homebound status (social isolation)
+
+```{r}
+# Mobile
+sis_mobile <- lm(SocialIsolationScore ~ DigitalConfidence_f + Age + Sex_f + Race_f + SelfReportedHealth_f +
+                   Rurality_f, data = dataset_cc |> filter(Mobility_f == "Mobile"))
+tidy(sis_mobile, conf.int = TRUE)
+
+# Homebound
+sis_homebound <- lm(SocialIsolationScore ~ DigitalConfidence_f + Age + Sex_f + Race_f + SelfReportedHealth_f +
+                      Rurality_f, data = dataset_cc |> filter(Mobility_f == "Homebound"))
+tidy(sis_homebound, conf.int = TRUE)
+```
+#Among mobile participants, digital confidence was not associated with social isolation (β = −0.10; 95% CI −1.48, 1.28), whereas among homebound participants, high digital confidence was associated with less isolation (β = 1.64; 95% CI 0.46, 2.81).
+
